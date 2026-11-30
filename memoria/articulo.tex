@@ -1,0 +1,745 @@
+% Compilar con XeLaTeX:  xelatex articulo.tex  (dos veces)
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{spanish}
+\gappto\captionsspanish{\renewcommand{\tablename}{Tabla}}
+\usepackage{amsmath,amssymb}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{microtype}
+\setlength{\emergencystretch}{1.5em}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../reports/figuras/}}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=1pt,topsep=3pt}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Grado en Ingeniería Matemática}
+\rhead{\small Aprendizaje Automático}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\newcommand{\pp}{\,pp}
+\newcommand{\pct}{\,\%}
+
+\title{\vspace{-0.8cm}\textbf{Detección de oportunidades de arbitraje estadístico\\en pares de acciones mediante aprendizaje automático}\\[4pt]
+\large Entrega 3: Entrega final}
+\author{José Luis Calle Ortiz \quad$\cdot$\quad Nicolás Kobylanski Schroder}
+\date{30 de noviembre de 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+\noindent
+Estudiamos si un clasificador puede distinguir, entre las desviaciones de pares de
+acciones que suelen moverse juntas, cuáles van a revertir con beneficio después de
+pagar los costes de transacción. Con precios diarios del S\&P~500 (2013--2018)
+elegimos los pares con $k$-means y correlación, construimos el diferencial con una
+regresión lineal, simulamos cada desviación con $|z_t|\ge$ umbral y la etiquetamos
+según su resultado neto con 20\,pb de coste. Después entrenamos una regresión
+logística y un \textit{random forest} para decidir en qué desviaciones operar.
+
+Todas las decisiones (horizonte, regla de cierre, pares, variables e hiperparámetros)
+se tomaron con validación \textit{walk-forward} dentro de 2016, y el periodo de prueba
+(enero de 2017 a febrero de 2018) se evaluó una sola vez. La configuración inicial
+pierde un 0,29\pct{} por operación. La configuración final (horizonte de 20 sesiones,
+cierre cuando $|z|<0{,}5$ y pares filtrados por vida media o cointegración) gana un
+0,09\pct{} operando todas las desviaciones, aunque el intervalo bootstrap incluye el
+cero y la cifra no resiste los costes de 30\,pb ni la reestimación de~$\beta$. En
+cambio, ningún clasificador cumple el objetivo en la prueba: el elegido en validación
+empeora la precisión en 5\pp{} y su rendimiento neto es negativo.
+
+Concluimos que la mejora viene de cómo se define la operación y no del filtro de
+aprendizaje automático, cuya ventaja en validación no se mantiene en datos nuevos.
+\end{abstract}
+
+% =====================================================================
+\section{Introducción y motivación}
+
+El \textit{pairs trading} es una de las estrategias de arbitraje estadístico más
+estudiadas~\cite{gatev2006,avellaneda2010,krauss2017}. Se eligen dos acciones cuyos precios suelen
+moverse juntos (dos eléctricas, dos bancos\ldots) y, cuando una se separa de la otra,
+se compra la barata y se vende la cara con la idea de que el diferencial vuelva a su
+nivel normal. Gatev, Goetzmann y Rouwenhorst~\cite{gatev2006} documentaron rendimientos
+positivos con una regla tan simple como esta, pero estudios posteriores muestran que
+la rentabilidad ha ido bajando con los años~\cite{dofaff2010}. Muchas desviaciones no
+se cierran a tiempo y otras se cierran sin cubrir las comisiones.
+
+De ahí nuestra pregunta de investigación: \textbf{¿puede un modelo de aprendizaje
+automático identificar las desviaciones que van a revertir con beneficio, una vez
+descontados los costes de transacción?} La hipótesis de la propuesta era que, si
+solo se opera en las desviaciones que el clasificador marca como favorables, el
+resultado neto mejora frente a operar en todas.
+
+El problema tiene interés para la asignatura por tres motivos. Primero, combina
+aprendizaje no supervisado (agrupamiento para elegir los pares) y supervisado
+(clasificación de las desviaciones). Segundo, las etiquetas no vienen dadas: hay que
+construirlas simulando cada operación. Tercero, al tratarse de series temporales
+financieras, es fácil obtener resultados demasiado optimistas si se filtra
+información del futuro~\cite{bergmeir2018,lopezdeprado2018}. Por eso el diseño
+experimental ocupa una parte importante del trabajo.
+
+En el avance (entrega~2) la primera versión no cumplía el objetivo: solo revertía el
+15\pct{} de las desviaciones y el rendimiento neto era negativo con cualquier modelo.
+En esta entrega aplicamos el plan que propusimos entonces:
+\begin{itemize}
+  \item horizontes más largos y otra regla de cierre;
+  \item más pares candidatos, filtrados por vida media o cointegración;
+  \item variables nuevas;
+  \item ajuste con validación \textit{walk-forward};
+  \item pruebas de robustez.
+\end{itemize}
+Además, evaluamos el periodo de prueba una sola vez.
+
+% =====================================================================
+\section{Descripción del problema y de los datos}
+
+\subsection{Datos}
+Usamos el fichero \texttt{all\_stocks\_5yr.csv} del conjunto \textit{S\&P 500 stock
+data}~\cite{nugent2018} (Kaggle, licencia CC0). Tiene 619.040 filas, sin duplicados de
+fecha y empresa: 505 tickers y 1.259 sesiones, del 8/2/2013 al 7/2/2018. Cada fila
+contiene los precios de apertura, máximo, mínimo y cierre, el volumen y el ticker.
+Trabajamos con el precio de cierre.
+
+En la matriz de cierres (fechas $\times$ tickers) falta el 2,6\pct{} de los valores,
+porque 35 empresas no tienen la historia completa. Los rendimientos diarios tienen
+media 0,054\pct{} y desviación típica 1,61\pct{}, con colas pesadas: los percentiles
+1 y 99 son $-$4,3\pct{} y 4,2\pct{}, y hay 929 días con variaciones de más del 10\pct{}
+(figura~\ref{fig:rend}).
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.55\textwidth]{rendimientos.png}
+  \caption{Distribución de los rendimientos diarios de las 475 empresas tras el
+  preprocesado (escala logarítmica). Los picos de los extremos agrupan todos los
+  valores de más de $\pm$10\pct{}.}
+  \label{fig:rend}
+\end{figure}
+
+\subsection{Calidad de los precios y preprocesado}
+Comprobamos con desdoblamientos conocidos (AAPL 7:1 en 2014, NFLX 7:1 y V 4:1 en 2015)
+que el cierre está ajustado por desdoblamientos, pero no por escisiones. El
+preprocesado es el siguiente:
+\begin{enumerate}
+  \item \textbf{Errores de un día.} Hay cierres que se mueven más de un 20\pct{} y al
+  día siguiente vuelven al nivel anterior. Se marcan como valores ausentes. Hay cinco:
+  LNT el 19/5/2016 y FLR, MPC, MRO y NWL el 14/9/2017. En el avance contamos cuatro;
+  al reescribir el detector apareció también MPC, que sube un 21,7\pct{} y vuelve al
+  día siguiente.
+  \item \textbf{Cobertura.} Se descartan las empresas con menos del 85\pct{} de las
+  sesiones de 2013--2015. Quedan 482.
+  \item \textbf{Saltos de más del 40\pct{}.} Corresponden a escisiones no ajustadas
+  (BAX, NI y EBAY), al dividendo en acciones de Discovery (DISCA y DISCK) o a noticias
+  extremas (VRTX y AMD). Se excluyen esos siete tickers, porque el salto aparecería
+  como una desviación falsa del diferencial. Quedan 475 empresas.
+\end{enumerate}
+La exclusión del punto~3 se decide con todo el periodo, lo que supone una pequeña
+selección con información posterior. En la sección~\ref{sec:robustez} comprobamos que
+no cambia las conclusiones.
+
+\subsection{Problema de aprendizaje}
+Cada desviación de un par es un ejemplo. Sus variables describen la situación del
+par el día en que se detecta, y su etiqueta indica si la operación que se abre ese día
+revierte y termina con beneficio neto. Es una clasificación binaria con pocos ejemplos
+(entre 50 y 250 por periodo, según la configuración) y, en la configuración inicial,
+muy desequilibrada (14\pct{} de positivos).
+
+Los datos tienen dos limitaciones de partida. Hay sesgo de supervivencia: solo
+aparecen las empresas que seguían en el índice en 2018. Y el periodo de prueba es
+corto, de 13 meses.
+
+% =====================================================================
+\section{Metodología}
+
+\subsection{Selección de pares (no supervisado)}
+Con los rendimientos diarios de 2013--2015, estandarizados para cada acción, aplicamos
+$k$-means~\cite{macqueen1967} con $k=8$, tratando cada acción como un punto de
+$\mathbb{R}^T$. Si $x_i$ y $x_j$ son dos series estandarizadas de longitud $T$, se
+cumple
+\begin{equation}
+\|x_i-x_j\|^2 = \textstyle\sum_t x_{it}^2 + \sum_t x_{jt}^2 - 2\sum_t x_{it}x_{jt}
+             = 2T\,(1-\rho_{ij}),
+\end{equation}
+así que minimizar la distancia euclídea equivale a agrupar por correlación. Seis de
+los ocho grupos corresponden a sectores reconocibles: energía, consumo básico,
+eléctricas, inmobiliarias, financieras y distribución. Los otros dos son grupos mixtos
+de 109 y 149 empresas.
+
+Dentro de cada grupo ordenamos los pares por la correlación de sus rendimientos.
+Consideramos dos conjuntos de pares:
+\begin{itemize}
+  \item \textbf{Inicial} (el de la entrega 2): los 30 pares de mayor correlación, todos
+  por encima de 0,83. De ellos, 18 son de eléctricas.
+  \item \textbf{Ampliado}: hasta 100 candidatos, con un máximo de 20 por grupo para que
+  no dominen las eléctricas. Solo se conservan los pares cuya vida media es menor que
+  el horizonte de la operación o que son cointegrados al 10\pct{}.
+\end{itemize}
+
+\subsection{Diferencial, cointegración y vida media}
+Para cada par normalizamos los precios dividiéndolos por su valor el primer día,
+$\tilde P_t = P_t/P_0$, y ajustamos por mínimos cuadrados, solo con 2013--2015,
+\begin{equation}
+\tilde P^A_t = \alpha + \beta\,\tilde P^B_t + \varepsilon_t,
+\qquad s_t = \tilde P^A_t - (\alpha + \beta\,\tilde P^B_t).
+\end{equation}
+El diferencial $s_t$ es el residuo de esta regresión. Para saber si es estacionario
+calculamos el p-valor de la prueba de cointegración de Engle-Granger~\cite{engle1987},
+con \texttt{statsmodels}~\cite{seabold2010}. Para saber a qué velocidad vuelve a su
+media ajustamos un AR(1),
+$\Delta s_t = c + \lambda\,s_{t-1} + e_t$, de donde la vida media es
+$h = -\ln 2/\lambda$ sesiones.
+
+En el conjunto inicial solo 3 de los 30 pares son cointegrados al 5\pct{} (FOX--FOXA,
+CMS--XEL y ES--WEC). La vida media mediana es de 37,6 sesiones, mucho más que el
+horizonte de 10 sesiones del avance. Esto explica en buena parte los malos
+resultados de la entrega~2.
+
+\subsection{Desviaciones, operaciones y etiquetas}
+\label{sec:operacion}
+Con ventanas que terminan el día $t$ calculamos el \textit{z-score}
+\begin{equation}
+z_t = \frac{s_t - \bar s_{t,60}}{\sigma_{t,60}},
+\end{equation}
+donde $\bar s_{t,60}$ y $\sigma_{t,60}$ son la media y la desviación típica de las
+últimas 60 sesiones. Hay una desviación (evento) cuando $|z_t|\ge u$, con $u=2$ o
+$2{,}5$.
+
+Si $z_t>0$ se vende una unidad de $A$ y se compran $\beta$ unidades de $B$; si $z_t<0$,
+al revés. Llamamos $d_t=-\operatorname{sign}(z_t)$ a la dirección de la operación. La
+operación se cierra en la primera sesión $\tau$ en que se cumple la regla de salida, o
+como mucho a las $H$ sesiones. Hay dos reglas de salida:
+\begin{itemize}
+  \item \textit{cruce de la media}: el diferencial cruza la media que había en la
+  entrada, $\bar s_{t,60}$;
+  \item $|z_\tau|<0{,}5$: el \textit{z-score} vuelve cerca de cero.
+\end{itemize}
+El rendimiento se mide sobre la exposición bruta de la entrada y se le resta un coste
+$c$ de 20\,pb por operación completa (apertura y cierre de las dos patas):
+\begin{equation}
+r_t = \frac{d_t\,(s_\tau - s_t)}{|\tilde P^A_t| + |\beta\,\tilde P^B_t|},
+\qquad r^{\text{neto}}_t = r_t - c .
+\end{equation}
+La etiqueta es $y_t=1$ si la operación se cierra por la regla de salida (revierte)
+dentro del horizonte y $r^{\text{neto}}_t>0$; en otro caso, $y_t=0$. No se abre otra
+operación en un par hasta cerrar la anterior, para no tener ejemplos repetidos ni
+operaciones solapadas.
+
+\textbf{Variables.} Usamos dos conjuntos:
+\begin{itemize}
+  \item \textbf{Inicial} (el de la propuesta): el $z_t$, la correlación de los
+  rendimientos del par en 60 sesiones y la volatilidad de $\Delta s_t$ en 20 sesiones.
+  \item \textbf{Ampliado}: las tres anteriores, más $|z_{t-1}|$, el tamaño de la
+  desviación en porcentaje de la exposición, $|s_t-\bar s_{t,60}|/(|\tilde P^A_t| +
+  |\beta \tilde P^B_t|)$, y la vida media del par estimada en 2013--2015.
+\end{itemize}
+
+\subsection{Clasificadores}
+Probamos dos clasificadores de \texttt{scikit-learn}~\cite{pedregosa2011}:
+\begin{itemize}
+  \item \textbf{Regresión logística}~\cite{hastie2009}, que modela
+  $P(y=1\mid x)=\sigma(w^\top x+b)$ con penalización $L_2$ de intensidad $1/C$ y las
+  variables estandarizadas. Es lineal e interpretable, y la penalización limita el
+  sobreajuste cuando hay pocos ejemplos.
+  \item \textbf{\textit{Random forest}}~\cite{breiman2001}: 300 árboles entrenados
+  sobre muestras \textit{bootstrap} con subconjuntos aleatorios de variables. Al
+  promediar los árboles se reduce la varianza, y puede captar relaciones no lineales,
+  por ejemplo que una desviación grande solo sea favorable si el par tiene una vida
+  media corta. Controlamos su complejidad con la profundidad máxima y el mínimo de
+  observaciones por hoja.
+\end{itemize}
+En los dos usamos pesos de clase equilibrados por el desequilibrio de las etiquetas.
+Un evento se acepta si la probabilidad estimada es al menos un umbral (0,5 o 0,6).
+
+No usamos redes neuronales: con unos cientos de ejemplos no aportarían nada y serían
+difíciles de interpretar.
+
+Además, como estaba previsto en la propuesta, comparamos el criterio $|z_t|\ge u$ con
+un \textbf{Isolation Forest}~\cite{liu2008} como detector alternativo de desviaciones.
+Se ajusta con $(z_t, \Delta z_t, \text{vol}_t/\overline{\text{vol}}_{60})$ de todos
+los pares en 2016, con una contaminación igual a la proporción de días con $|z_t|\ge
+u$ en ese año.
+
+\subsection{Diseño experimental}
+\textbf{Separación temporal.} Las fechas no se mezclan entre periodos~\cite{bergmeir2018}:
+\begin{itemize}
+  \item 2013--2015 para elegir los pares y estimar $\alpha$, $\beta$ y la vida media;
+  \item 2016 para entrenar y validar los clasificadores;
+  \item del 1/1/2017 al 7/2/2018 para la prueba.
+\end{itemize}
+Solo se admite un evento si su horizonte completo cabe dentro de su periodo. Así las
+etiquetas de 2016 nunca usan precios de 2017. Es una forma de \textit{purging}
+\cite{lopezdeprado2018} y por eso hay 203 eventos de entrenamiento en la configuración
+inicial, en lugar de los 211 del avance.
+
+\textbf{Validación \textit{walk-forward}.} Dentro de 2016 validamos en el segundo,
+tercer y cuarto trimestre con ventana creciente. En cada pliegue el modelo solo se
+entrena con operaciones ya \emph{cerradas} antes de que empiece el trimestre validado.
+Las predicciones de los tres pliegues se juntan para calcular las métricas.
+
+\textbf{Rejilla.} Hay 24 configuraciones de operación: $H\in\{10,20,30\}$, las dos
+reglas de salida, los dos conjuntos de pares y $u\in\{2;\,2{,}5\}$. Para cada una se
+prueban los dos conjuntos de variables, siete modelos (tres valores de $C$ para la
+regresión logística y cuatro combinaciones de profundidad y hoja para el
+\textit{random forest}) y los dos umbrales de probabilidad. En total son 672
+combinaciones (anexo~\ref{anexo:hiper}).
+
+\textbf{Criterio de selección.} Se elige la combinación con mayor rendimiento neto
+medio de las operaciones aceptadas en validación, siempre que acepte al menos 15
+operaciones; si hay empate, la de mayor mejora de precisión. El criterio quedó fijado
+en el código antes de evaluar la prueba. La prueba ya se había usado una vez en el
+avance, con la configuración inicial; con la configuración final se evalúa una sola
+vez.
+
+\textbf{Objetivo cuantificado} (el mismo del avance). Sea $p_{\text{ref}}$ la
+proporción de desviaciones de la prueba con $y=1$, que es la tasa de acierto de la
+referencia que opera todas. Sea $p_m$ la precisión del modelo, es decir, la proporción
+de etiquetas 1 entre las desviaciones que acepta. El modelo cumple el objetivo si
+\begin{equation}
+p_m - p_{\text{ref}} \ge 5\ \text{puntos porcentuales}
+\quad\text{y}\quad \bar r^{\,\text{neto}}_m > 0 .
+\end{equation}
+Las dos condiciones van acompañadas de intervalos \textit{bootstrap} percentil al
+95\pct{} con 2.000 remuestreos de los eventos~\cite{efron1993}. Aparte damos la tasa
+de reversión natural, que es la proporción de desviaciones que revierten sin tener en
+cuenta los costes.
+
+% =====================================================================
+\section{Experimentos y resultados}
+
+\subsection{Validación dentro de 2016}
+La figura~\ref{fig:val} y la tabla~\ref{tab:val} muestran el efecto de las decisiones
+sobre la operación, antes de usar ningún clasificador. La referencia de la
+configuración inicial solo acierta en el 14,3\pct{} de los casos en 2016. Alargar el
+horizonte, cerrar con $|z|<0{,}5$ y filtrar los pares sube la tasa de reversión
+rentable hasta el 60--70\pct{} y hace positivo el rendimiento neto medio de la
+referencia en 2016.
+
+Parte de la mejora de la regla $|z|<0{,}5$ es mecánica: la media móvil se acerca al
+diferencial con el paso de los días y el \textit{z-score} baja aunque el diferencial
+no cambie. Por eso la etiqueta exige también un rendimiento neto positivo, y la
+precisión hay que mirarla junto con el rendimiento.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.55\textwidth]{validacion_horizontes.png}
+  \caption{Tasa de reversión rentable de la referencia ($p_{\text{ref}}$) en 2016 con
+  $u=2$, según el horizonte, la regla de salida y el conjunto de pares.}
+  \label{fig:val}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\caption{Referencia (operar todas las desviaciones) en 2016 con $u=2$. La última fila
+es la configuración de operación que acabó eligiéndose ($u=2{,}5$). La tabla completa
+está en el anexo~\ref{anexo:val}.}
+\label{tab:val}
+\begin{tabular}{rllrrrr}
+\toprule
+$H$ & Salida & Pares & N.º pares & Eventos & $p_{\text{ref}}$ (\%) & Neto medio (\%) \\
+\midrule
+10 & cruce media & inicial  & 30 & 203 & 14,3 & $-$0,05 \\
+10 & $|z|<0{,}5$ & ampliado & 17 & 115 & 34,8 & $+$0,15 \\
+20 & cruce media & inicial  & 30 & 157 & 27,4 & $+$0,02 \\
+20 & cruce media & ampliado & 18 & 100 & 39,0 & $+$0,35 \\
+20 & $|z|<0{,}5$ & inicial  & 30 & 163 & 62,6 & $+$0,10 \\
+20 & $|z|<0{,}5$ & ampliado & 18 & 102 & 66,7 & $+$0,38 \\
+30 & $|z|<0{,}5$ & ampliado & 28 & 140 & 72,9 & $+$0,34 \\
+\midrule
+20 & $|z|<0{,}5$ & ampliado ($u=2{,}5$) & 18 & 49 & 61,2 & $+$0,81 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los clasificadores, en cambio, no muestran una ventaja clara. De las 672
+combinaciones, el modelo mejora el rendimiento neto de la referencia en el 55\pct{}
+de los casos (51\pct{} la regresión logística y 58\pct{} el \textit{random forest}),
+prácticamente lo mismo que lanzar una moneda.
+
+La combinación elegida es:
+\begin{itemize}
+  \item operación: $H=20$, salida $|z|<0{,}5$, pares ampliados (18 pares) y $u=2{,}5$;
+  \item variables: conjunto ampliado;
+  \item modelo: \textit{random forest} de profundidad 3 con un mínimo de 3
+  observaciones por hoja y umbral de probabilidad 0,5.
+\end{itemize}
+En validación acepta 24 de los 35 eventos de los tres trimestres, con una precisión
+del 70,8\pct{} frente al 62,9\pct{} de la referencia ($+$8,0\pp). Su rendimiento neto
+medio es del 0,98\pct{}, frente al 0,56\pct{} de la referencia. Para comparar, la
+mejor regresión logística con la misma operación ($C=1$, umbral 0,5) acepta 21 eventos
+con una precisión del 71,4\pct{} y un neto del 0,79\pct{}.
+
+Hay que señalar que la selección se apoya en solo 35 eventos de validación.
+
+\subsection{Resultados en el periodo de prueba}
+Con la configuración elegida hay 49 eventos de entrenamiento en 2016 (30 positivos) y
+48 en la prueba (19 positivos). La tabla~\ref{tab:prueba} recoge la evaluación final y
+la de la configuración inicial del avance.
+
+\begin{table}[ht]
+\centering\small
+\caption{Resultados en la prueba (1/2017--2/2018) con 20\,pb de coste. Entre
+corchetes, intervalos \textit{bootstrap} al 95\pct{}. Ningún modelo cumple el
+objetivo.}
+\label{tab:prueba}
+\setlength{\tabcolsep}{3.5pt}\footnotesize
+\begin{tabular}{lrrrrr}
+\toprule
+Estrategia & Eventos & Aceptadas & Precisión (\%) & Mejora (pp) & Neto medio (\%) \\
+\midrule
+\multicolumn{6}{l}{\textit{Configuración inicial (entrega 2)}} \\
+\quad Referencia (todas)  & 247 & 247 & 15,0 & -- & $-$0,29 {\footnotesize[$-$0,43; $-$0,13]} \\
+\quad Regresión logística & 247 &  91 & 20,9 & $+$5,9 {\footnotesize[$-$0,0; 12,2]} & $-$0,17 {\footnotesize[$-$0,37; 0,04]} \\
+\quad \textit{Random forest} & 247 & 63 & 25,4 & $+$10,4 {\footnotesize[1,6; 19,7]} & $-$0,19 {\footnotesize[$-$0,43; 0,05]} \\
+\midrule
+\multicolumn{6}{l}{\textit{Configuración final (elegida en validación)}} \\
+\quad Referencia (todas)  &  48 &  48 & 39,6 & -- & $+$0,09 {\footnotesize[$-$0,45; 0,65]} \\
+\quad \textit{Random forest} (elegido) & 48 & 26 & 34,6 & $-$5,0 {\footnotesize[$-$19,2; 7,9]} & $-$0,25 {\footnotesize[$-$0,69; 0,13]} \\
+\quad Regresión logística &  48 &  12 & 41,7 & $+$2,1 {\footnotesize[$-$22,2; 28,3]} & $-$0,20 {\footnotesize[$-$0,83; 0,44]} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Configuración inicial.} La reimplementación reproduce el avance: la referencia
+tiene 247 eventos, 37 positivos y un neto de $-$0,29\pct{}, y la regresión logística
+acepta 91 con un 20,9\pct{} de precisión, frente a 90 y 21,1\pct{} en el avance.
+
+El \textit{random forest} mejora la precisión en 10,4\pp{}, con un intervalo que
+excluye el cero, pero sigue perdiendo dinero. Las desviaciones que revierten ganan
+mucho, pero con un horizonte de 10 sesiones casi nunca se cierran, y eso no lo
+compensa ningún filtro.
+
+\textbf{Configuración final.} La referencia pasa a ganar un 0,09\pct{} por operación.
+De los 48 eventos revierten el 41,7\pct{}: los que revierten ganan un 1,71\pct{}
+bruto de media y los que no, pierden un 0,73\pct{}. La duración media es de 16,8
+sesiones. Sin embargo, el intervalo de la referencia va de $-$0,45\pct{} a
+$+$0,65\pct{}, así que no podemos afirmar que sea rentable.
+
+Los clasificadores empeoran a la referencia. El \textit{random forest} elegido acepta
+26 operaciones con una precisión del 34,6\pct{} ($-$5,0\pp) y un neto de
+$-$0,25\pct{}. La regresión logística acepta solo 12, con $+$2,1\pp{} y un neto de
+$-$0,20\pct{}. La figura~\ref{fig:acum} muestra la suma de rendimientos netos a lo
+largo de la prueba: la referencia termina en $+$4,3\pct{} (suma de 48 operaciones), y
+los dos modelos, en negativo.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.85\textwidth]{acumulado_prueba.png}
+  \caption{Suma acumulada de rendimientos netos por operación en la prueba, con la
+  configuración final, por fecha de cierre.}
+  \label{fig:acum}
+\end{figure}
+
+La figura~\ref{fig:ejemplo} muestra el par con más operaciones en la prueba, AON--MMC
+(dos aseguradoras). Hay varias desviaciones de $|z|\ge 2{,}5$ que tardan más de 20
+sesiones en volver y solo una que revierte con beneficio.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.85\textwidth]{ejemplo_par.png}
+  \caption{\textit{Z-score} del par AON--MMC en la prueba. Las bandas marcan la
+  duración de cada operación (verde: etiqueta 1; naranja: etiqueta 0) y las líneas
+  discontinuas, el umbral $|z|=2{,}5$.}
+  \label{fig:ejemplo}
+\end{figure}
+
+\subsection{Robustez}
+\label{sec:robustez}
+
+\begin{table}[ht]
+\centering\small
+\caption{Pruebas de robustez sobre la configuración final (prueba, 20\,pb salvo que se
+indique otra cosa).}
+\label{tab:robustez}
+\begin{tabular}{lrrrr}
+\toprule
+Variante & Eventos & $p_{\text{ref}}$ (\%) & Neto ref. (\%) & Neto modelo (\%) \\
+\midrule
+Configuración final           & 48 & 39,6 & $+$0,09 & $-$0,25 \\
+Coste de 10\,pb               & 48 & 41,7 & $+$0,19 & $-$0,31 \\
+Coste de 30\,pb               & 48 & 39,6 & $-$0,01 & $-$0,35 \\
+$\alpha,\beta$ reestimados con 2014--2016 & 45 & 40,0 & $-$0,12 & $-$0,13 \\
+Sin excluir los saltos de más del 40\pct{} & 45 & 40,0 & $+$0,04 & $-$0,32 \\
+Isolation Forest como detector & 69 & 49,3 & $+$0,05 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.5\textwidth]{sensibilidad_costes.png}
+  \caption{Rendimiento neto medio en la prueba según el coste por operación.}
+  \label{fig:costes}
+\end{figure}
+
+La tabla~\ref{tab:robustez} y la figura~\ref{fig:costes} recogen las pruebas de
+robustez que planificamos:
+\begin{itemize}
+  \item \textbf{Costes.} Para cada coste se recalculan las etiquetas de entrenamiento y
+  de prueba y se vuelve a entrenar el modelo. El neto de la referencia baja de
+  $+$0,19\pct{} con 10\,pb a $-$0,01\pct{} con 30\,pb. El modelo es negativo en los
+  tres casos.
+  \item \textbf{$\beta$ móvil.} Si $\alpha$ y $\beta$ se reestiman con los tres años
+  anteriores a la prueba (2014--2016), la referencia pasa a perder un 0,12\pct{}. El
+  pequeño beneficio de la referencia depende, por tanto, de la estimación del
+  diferencial.
+  \item \textbf{Sin excluir saltos.} El conjunto final de pares cambia en un par y las
+  conclusiones se mantienen: la referencia, ligeramente positiva, y el modelo,
+  negativo.
+  \item \textbf{Isolation Forest.} Marca 69 desviaciones, de las que solo 16 coinciden
+  con las de $|z|\ge 2{,}5$. Su tasa de reversión natural es mayor (60,9\pct{} frente
+  a 41,7\pct{}), pero el rendimiento neto es parecido ($+$0,05\pct{}, intervalo de
+  $-$0,30 a 0,43). Detecta desviaciones distintas, pero no más rentables.
+\end{itemize}
+
+\subsection{Análisis crítico}
+\textbf{¿Por qué falla el clasificador?} Encontramos tres motivos:
+\begin{enumerate}
+  \item \textbf{Pocos datos.} Con la configuración final el modelo se entrena con 49
+  eventos y se eligió con 35 eventos de validación entre 672 combinaciones. Con tan
+  pocos datos, es de esperar que la mejor combinación en validación lo sea en parte
+  por azar (la llamada \textit{maldición del ganador}), y que su ventaja desaparezca
+  en datos nuevos.
+  \item \textbf{La relación entre variables y etiqueta no es estable.} En 2016 los
+  eventos positivos tenían un $|z_{t-1}|$ menor que los negativos (1,68 frente a 2,03)
+  y una desviación relativa menor (2,51\pct{} frente a 2,85\pct{}). En la prueba es al
+  revés (1,89 frente a 1,79, y 2,68\pct{} frente a 2,09\pct{}). Estas dos variables son
+  justo las más importantes del \textit{random forest} junto con la vida media
+  (importancias de 0,27, 0,18 y 0,21), así que el modelo aprendió una regla que en
+  2017 deja de cumplirse.
+  \item \textbf{La tasa base cambia.} La proporción de positivos pasa del 61\pct{} en
+  2016 al 40\pct{} en la prueba. Un modelo calibrado para 2016 acepta demasiado.
+\end{enumerate}
+
+\textbf{Lo que sí funciona.} Las decisiones sobre la operación, que se justifican con
+la propia estructura del problema: elegir un horizonte coherente con la vida media de
+los pares y quedarse con pares cuyo diferencial es estacionario. En 2016 suben la tasa
+de reversión rentable de la referencia del 14\pct{} al 60--70\pct{}. En la prueba
+convierten un neto de $-$0,29\pct{} en uno de $+$0,09\pct{}, aunque ese resultado no
+es significativo y no resiste las pruebas de robustez.
+
+\textbf{Comparación con la entrega 2.} En el avance la regresión logística superaba a
+la referencia en 6,1\pp{} y anunciamos que el objetivo estaba cerca. Con un protocolo
+más estricto vemos que las mejoras de precisión con la configuración inicial son
+reales (el \textit{random forest} alcanza $+$10,4\pp{} con un intervalo que no incluye
+el cero), pero no se traducen en beneficio. Y cuando la operación ya es rentable, el
+filtro deja de aportar.
+
+% =====================================================================
+\section{Conclusiones, limitaciones y líneas futuras}
+
+\textbf{Conclusiones.} Respondemos a la pregunta de investigación de forma negativa:
+en nuestros datos, ningún clasificador identifica de forma fiable las desviaciones que
+revierten con beneficio después de costes. El objetivo cuantificado ($+$5\pp{} y
+neto positivo) no se cumple en la prueba con ninguna de las dos configuraciones.
+
+Lo que más influye en el resultado es la definición de la operación (horizonte, regla
+de cierre y filtro de pares por vida media o cointegración). Con ella, operar en todas
+las desviaciones pasa de perder un 0,29\pct{} por operación a ganar un 0,09\pct{},
+aunque esa ganancia no es significativa. Como ya anticipamos en la propuesta, el
+resultado negativo también es informativo: las oportunidades que se ven en validación
+se reducen mucho en datos nuevos una vez incluidos los costes, lo que concuerda con la
+pérdida de rentabilidad del \textit{pairs trading} descrita en la
+literatura~\cite{dofaff2010,krauss2017}.
+
+\textbf{Limitaciones.}
+\begin{itemize}
+  \item Hay pocos eventos (48 en la prueba con la configuración final), así que los
+  intervalos son anchos y las diferencias de pocos puntos no son concluyentes.
+  \item Los datos tienen sesgo de supervivencia y el periodo de prueba es de solo 13
+  meses.
+  \item El coste de 20\,pb es una hipótesis y no incluye el coste de mantener la
+  posición corta.
+  \item No modelamos el capital disponible ni las operaciones simultáneas en pares
+  distintos: el rendimiento medio por operación no es la rentabilidad de una cartera.
+  \item El conjunto de eventos lo define la referencia. Si el modelo rechaza un
+  evento, no se abre otro al día siguiente en ese par.
+  \item La regla $|z|<0{,}5$ mezcla la reversión real con el movimiento de la media
+  móvil.
+  \item La prueba ya se había mirado una vez en el avance con la configuración inicial.
+\end{itemize}
+
+\textbf{Líneas futuras.}
+\begin{itemize}
+  \item Aumentar el número de eventos con más años de datos y más pares (otros índices
+  o datos intradía). Es la condición necesaria para que un clasificador tenga opciones.
+  \item Usar un periodo de validación más largo, por ejemplo con ventanas de formación
+  móviles, en lugar de un único año, y penalizar la selección por el número de
+  combinaciones probadas.
+  \item Estimar $\beta$ de forma dinámica, por ejemplo con un filtro de Kalman, en
+  lugar de fijarlo con una ventana.
+  \item Incluir variables de mercado (volatilidad del índice, régimen de tipos) que
+  expliquen los cambios de la tasa base entre años.
+  \item Optimizar directamente el rendimiento neto esperado en lugar de una etiqueta
+  binaria: por ejemplo, con una regresión del rendimiento o con costes asimétricos en
+  la clasificación.
+\end{itemize}
+
+% =====================================================================
+\section*{Repositorio y reproducibilidad}
+El código está organizado en módulos (\texttt{datos}, \texttt{eda}, \texttt{pares},
+\texttt{variables}, \texttt{modelos}, \texttt{graficas} y \texttt{pipeline}), con toda
+la configuración centralizada en \texttt{config.py} y un README con las instrucciones.
+La orden \texttt{python -m src.pipeline} ejecuta el experimento completo en unos 4
+minutos y guarda en \texttt{reports/} las tablas, las figuras de esta memoria, los
+modelos y un fichero \texttt{metricas.json} con todas las cifras.
+
+Hay 12 pruebas automáticas (\texttt{python -m pytest}) que comprueban, entre otras
+cosas:
+\begin{itemize}
+  \item que cambiar los precios de 2017 no altera ninguna etiqueta de 2016;
+  \item que el \textit{z-score} no usa datos futuros;
+  \item que no hay operaciones solapadas;
+  \item que cada pliegue \textit{walk-forward} solo se entrena con operaciones ya
+  cerradas;
+  \item que la mejora se mide en puntos porcentuales;
+  \item que los errores de precio se detectan bien.
+\end{itemize}
+Todo lo aleatorio usa la semilla 42.
+
+\section*{Uso de herramientas de IA}
+Hemos usado Claude (Anthropic, Claude Opus 5.5) para reescribir el código a partir de
+las dos entregas anteriores, ya que la versión anterior se perdió, y para redactar
+el borrador de esta memoria. Hemos revisado el código, las cifras y el texto.
+
+% =====================================================================
+\begin{thebibliography}{99}\small
+\bibitem{avellaneda2010} M. Avellaneda y J.-H. Lee. Statistical arbitrage in the U.S.
+  equities market. \textit{Quantitative Finance}, 10(7), 761--782, 2010.
+  doi:10.1080/14697680903124632.
+\bibitem{bergmeir2018} C. Bergmeir, R. J. Hyndman y B. Koo. A note on the validity of
+  cross-validation for evaluating autoregressive time series prediction.
+  \textit{Computational Statistics \& Data Analysis}, 120, 70--83, 2018.
+  doi:10.1016/j.csda.2017.11.003.
+\bibitem{breiman2001} L. Breiman. Random forests. \textit{Machine Learning}, 45(1),
+  5--32, 2001. doi:10.1023/A:1010933404324.
+\bibitem{dofaff2010} B. Do y R. Faff. Does simple pairs trading still work?
+  \textit{Financial Analysts Journal}, 66(4), 83--95, 2010. doi:10.2469/faj.v66.n4.1.
+\bibitem{efron1993} B. Efron y R. J. Tibshirani. \textit{An Introduction to the
+  Bootstrap}. Chapman \& Hall, 1993.
+\bibitem{engle1987} R. F. Engle y C. W. J. Granger. Co-integration and error
+  correction: representation, estimation, and testing. \textit{Econometrica}, 55(2),
+  251--276, 1987. doi:10.2307/1913236.
+\bibitem{gatev2006} E. Gatev, W. N. Goetzmann y K. G. Rouwenhorst. Pairs trading:
+  performance of a relative-value arbitrage rule. \textit{The Review of Financial
+  Studies}, 19(3), 797--827, 2006. doi:10.1093/rfs/hhj020.
+\bibitem{hastie2009} T. Hastie, R. Tibshirani y J. Friedman. \textit{The Elements of
+  Statistical Learning}, 2.ª ed. Springer, 2009. doi:10.1007/978-0-387-84858-7.
+\bibitem{krauss2017} C. Krauss. Statistical arbitrage pairs trading strategies: review
+  and outlook. \textit{Journal of Economic Surveys}, 31(2), 513--545, 2017.
+  doi:10.1111/joes.12153.
+\bibitem{liu2008} F. T. Liu, K. M. Ting y Z.-H. Zhou. Isolation forest. En
+  \textit{Proceedings of the 8th IEEE International Conference on Data Mining},
+  413--422, 2008. doi:10.1109/ICDM.2008.17.
+\bibitem{lopezdeprado2018} M. López de Prado. \textit{Advances in Financial Machine
+  Learning}. Wiley, 2018.
+\bibitem{macqueen1967} J. MacQueen. Some methods for classification and analysis of
+  multivariate observations. En \textit{Proceedings of the Fifth Berkeley Symposium on
+  Mathematical Statistics and Probability}, vol. 1, 281--297. University of California
+  Press, 1967.
+\bibitem{nugent2018} C. Nugent. S\&P 500 stock data [conjunto de datos]. Kaggle, 2018.
+  \url{https://www.kaggle.com/datasets/camnugent/sandp500}.
+\bibitem{pedregosa2011} F. Pedregosa et al. Scikit-learn: machine learning in Python.
+  \textit{Journal of Machine Learning Research}, 12, 2825--2830, 2011.
+\bibitem{seabold2010} S. Seabold y J. Perktold. Statsmodels: econometric and
+  statistical modeling with Python. En \textit{Proceedings of the 9th Python in Science
+  Conference}, 92--96, 2010. doi:10.25080/Majora-92bf1922-011.
+\end{thebibliography}
+
+% =====================================================================
+\clearpage
+\appendix
+\section{Hiperparámetros y rejillas}
+\label{anexo:hiper}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+Elemento & Valores \\
+\midrule
+Periodos & Formación 8/2/2013--31/12/2015; entrenamiento 2016; prueba 1/1/2017--7/2/2018 \\
+Limpieza & Error de un día: salto $>$20\pct{} que vuelve (diferencia $<$5\pct{}); cobertura $\ge$85\pct{}; exclusión de saltos $>$40\pct{} \\
+$k$-means & $k=8$, 10 inicializaciones, semilla 42 \\
+Pares & Inicial: 30 de mayor correlación. Ampliado: 100 candidatos, máximo 20 por grupo, vida media $<H$ o cointegración al 10\pct{} \\
+Ventanas & $z$: 60 sesiones; correlación: 60; volatilidad de $\Delta s$: 20 \\
+Operación & $u\in\{2;\,2{,}5\}$; $H\in\{10,20,30\}$; salida cruce de la media o $|z|<0{,}5$; coste 20\,pb (10 y 30 en robustez) \\
+Regresión logística & Estandarización; $C\in\{0{,}01;\,0{,}1;\,1\}$; pesos de clase equilibrados \\
+\textit{Random forest} & 300 árboles; profundidad $\in\{3,\text{sin límite}\}$; mínimo por hoja $\in\{3,10\}$; pesos equilibrados \\
+Umbral de probabilidad & 0,5 o 0,6 \\
+Validación & \textit{Walk-forward} trimestral en 2016 (pliegues T2, T3, T4); mínimo de 15 aceptadas \\
+Isolation Forest & 300 árboles; contaminación = proporción de días con $|z|\ge u$ en 2016 (4,1\pct{}) \\
+\textit{Bootstrap} & 2.000 remuestreos de eventos, intervalo percentil al 95\pct{} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Referencia en 2016 para todas las configuraciones de operación}
+\label{anexo:val}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{rllrrrrr}
+\toprule
+$H$ & Salida & Pares & $u$ & N.º pares & Eventos & $p_{\text{ref}}$ (\%) & Neto medio (\%) \\
+\midrule
+10 & cruce media & inicial & 2,0 & 30 & 203 & 14,3 & $-$0,05 \\
+10 & cruce media & inicial & 2,5 & 30 & 88 & 10,2 & $-$0,03 \\
+10 & cruce media & ampliado & 2,0 & 17 & 116 & 19,8 & $+$0,15 \\
+10 & cruce media & ampliado & 2,5 & 17 & 53 & 18,9 & $+$0,48 \\
+10 & $|z|<0{,}5$ & inicial & 2,0 & 30 & 204 & 28,9 & $-$0,02 \\
+10 & $|z|<0{,}5$ & inicial & 2,5 & 30 & 88 & 23,9 & $-$0,02 \\
+10 & $|z|<0{,}5$ & ampliado & 2,0 & 17 & 115 & 34,8 & $+$0,15 \\
+10 & $|z|<0{,}5$ & ampliado & 2,5 & 17 & 52 & 40,4 & $+$0,55 \\
+20 & cruce media & inicial & 2,0 & 30 & 157 & 27,4 & $+$0,02 \\
+20 & cruce media & inicial & 2,5 & 30 & 77 & 16,9 & $+$0,07 \\
+20 & cruce media & ampliado & 2,0 & 18 & 100 & 39,0 & $+$0,35 \\
+20 & cruce media & ampliado & 2,5 & 18 & 50 & 36,0 & $+$0,72 \\
+20 & $|z|<0{,}5$ & inicial & 2,0 & 30 & 163 & 62,6 & $+$0,10 \\
+20 & $|z|<0{,}5$ & inicial & 2,5 & 30 & 77 & 59,7 & $+$0,18 \\
+20 & $|z|<0{,}5$ & ampliado & 2,0 & 18 & 102 & 66,7 & $+$0,38 \\
+20 & $|z|<0{,}5$ & ampliado & 2,5 & 18 & 49 & 61,2 & $+$0,81 \\
+30 & cruce media & inicial & 2,0 & 30 & 140 & 34,3 & $+$0,04 \\
+30 & cruce media & inicial & 2,5 & 30 & 73 & 26,0 & $+$0,13 \\
+30 & cruce media & ampliado & 2,0 & 28 & 131 & 45,0 & $+$0,35 \\
+30 & cruce media & ampliado & 2,5 & 28 & 73 & 38,4 & $+$0,49 \\
+30 & $|z|<0{,}5$ & inicial & 2,0 & 30 & 150 & 70,7 & $+$0,11 \\
+30 & $|z|<0{,}5$ & inicial & 2,5 & 30 & 75 & 68,0 & $+$0,17 \\
+30 & $|z|<0{,}5$ & ampliado & 2,0 & 28 & 140 & 72,9 & $+$0,34 \\
+30 & $|z|<0{,}5$ & ampliado & 2,5 & 28 & 75 & 65,3 & $+$0,57 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Pares de la configuración final}
+Son los 18 pares ampliados para $H=20$, con los parámetros estimados en 2013--2015.
+De ellos, 17 son cointegrados al 10\pct{} y 11 tienen una vida media menor que 20
+sesiones.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrr@{\hspace{0.7cm}}lrrrr}
+\toprule
+Par & $\rho$ & $\beta$ & p-coint. & Vida m. & Par & $\rho$ & $\beta$ & p-coint. & Vida m. \\
+\midrule
+FOX--FOXA & 0,978 & 0,82 & 0,042 & 15,1 & DRE--REG & 0,810 & 0,94 & 0,002 & 15,0 \\
+CMS--XEL  & 0,879 & 1,29 & 0,000 &  8,7 & AVB--UDR & 0,809 & 0,85 & 0,071 & 21,1 \\
+WEC--XEL  & 0,866 & 0,98 & 0,056 & 21,0 & EQR--ESS & 0,798 & 0,84 & 0,027 & 17,9 \\
+ES--XEL   & 0,858 & 0,90 & 0,121 & 15,9 & CXO--XEC & 0,778 & 0,50 & 0,027 & 18,5 \\
+DTE--WEC  & 0,855 & 0,94 & 0,086 & 25,4 & COP--HES & 0,761 & 0,85 & 0,011 & 17,5 \\
+ES--WEC   & 0,851 & 0,90 & 0,010 & 10,2 & HON--ITW & 0,752 & 0,80 & 0,076 & 25,7 \\
+DTE--LNT  & 0,835 & 0,85 & 0,053 & 19,1 & CXO--EOG & 0,744 & 0,74 & 0,016 & 18,9 \\
+KIM--REG  & 0,833 & 0,68 & 0,059 & 19,3 & AET--UNH & 0,735 & 1,09 & 0,065 & 24,6 \\
+AON--MMC  & 0,826 & 1,21 & 0,062 & 24,4 & C--JPM   & 0,820 & 0,58 & 0,050 & 20,8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
