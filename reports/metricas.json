@@ -1,0 +1,379 @@
+{
+  "eda": {
+    "filas": 619040,
+    "tickers": 505,
+    "sesiones": 1259,
+    "fecha_inicio": "2013-02-08",
+    "fecha_fin": "2018-02-07",
+    "faltantes_pct": 2.63528,
+    "tickers_incompletos": 35,
+    "rend_media_pct": 0.05409,
+    "rend_desv_pct": 1.60598,
+    "rend_p1_pct": -4.2878,
+    "rend_p99_pct": 4.21432,
+    "dias_mas_10pct": 929
+  },
+  "preprocesado": {
+    "tickers_iniciales": 505,
+    "sesiones": 1259,
+    "faltantes_pct": 2.63528,
+    "errores_un_dia": [
+      [
+        "FLR",
+        "2017-09-14"
+      ],
+      [
+        "LNT",
+        "2016-05-19"
+      ],
+      [
+        "MPC",
+        "2017-09-14"
+      ],
+      [
+        "MRO",
+        "2017-09-14"
+      ],
+      [
+        "NWL",
+        "2017-09-14"
+      ]
+    ],
+    "tickers_cobertura": 482,
+    "tickers_saltos": [
+      "AMD",
+      "BAX",
+      "DISCA",
+      "DISCK",
+      "EBAY",
+      "NI",
+      "VRTX"
+    ],
+    "tickers_finales": 475
+  },
+  "pares_inicial": {
+    "n": 30,
+    "corr_min": 0.83709,
+    "coint_5": 3,
+    "vida_media_mediana": 37.58734,
+    "por_grupo": {
+      "4": 18,
+      "6": 5,
+      "3": 3,
+      "1": 2,
+      "5": 2
+    }
+  },
+  "seleccion": {
+    "config": {
+      "horizonte": 20,
+      "salida": "z05",
+      "pares": "ampliado",
+      "umbral_z": 2.5,
+      "variables": "ampliado",
+      "modelo": "random_forest",
+      "params": "{\"max_depth\": 3, \"min_samples_leaf\": 3}",
+      "umbral_prob": 0.5
+    },
+    "validacion": {
+      "eventos": 35,
+      "aceptadas": 24,
+      "p_ref": 0.62857,
+      "p_m": 0.70833,
+      "mejora_pp": 7.97619,
+      "neto_medio_ref": 0.55754,
+      "neto_medio_m": 0.9839
+    },
+    "combinaciones_probadas": 672
+  },
+  "pares_final": {
+    "n": 18,
+    "coint_10": 17,
+    "vida_media_menor_H": 11
+  },
+  "prueba": [
+    {
+      "estrategia": "Inicial: referencia (todas)",
+      "eventos": 247,
+      "aceptadas": 247,
+      "p_ref": 0.1498,
+      "p_m": 0.1498,
+      "mejora_pp": 0.0,
+      "neto_medio_ref": -0.28717,
+      "neto_medio_m": -0.28717,
+      "neto_total_ref": -70.93058,
+      "neto_total_m": -70.93058,
+      "reversion_natural": 0.1498,
+      "ic_neto_medio": [
+        -0.43396,
+        -0.12737
+      ],
+      "ic_mejora_pp": null,
+      "cumple_objetivo": null
+    },
+    {
+      "estrategia": "Inicial: Regresión logística",
+      "eventos": 247,
+      "aceptadas": 91,
+      "p_ref": 0.1498,
+      "p_m": 0.20879,
+      "mejora_pp": 5.89936,
+      "neto_medio_ref": -0.28717,
+      "neto_medio_m": -0.16531,
+      "neto_total_ref": -70.93058,
+      "neto_total_m": -15.04327,
+      "reversion_natural": 0.1498,
+      "ic_neto_medio": [
+        -0.37404,
+        0.03549
+      ],
+      "ic_mejora_pp": [
+        -0.02918,
+        12.17652
+      ],
+      "cumple_objetivo": false
+    },
+    {
+      "estrategia": "Inicial: Random forest",
+      "eventos": 247,
+      "aceptadas": 63,
+      "p_ref": 0.1498,
+      "p_m": 0.25397,
+      "mejora_pp": 10.41707,
+      "neto_medio_ref": -0.28717,
+      "neto_medio_m": -0.18829,
+      "neto_total_ref": -70.93058,
+      "neto_total_m": -11.86236,
+      "reversion_natural": 0.1498,
+      "ic_neto_medio": [
+        -0.43289,
+        0.05363
+      ],
+      "ic_mejora_pp": [
+        1.61886,
+        19.65382
+      ],
+      "cumple_objetivo": false
+    },
+    {
+      "estrategia": "Final: referencia (todas)",
+      "eventos": 48,
+      "aceptadas": 48,
+      "p_ref": 0.39583,
+      "p_m": 0.39583,
+      "mejora_pp": 0.0,
+      "neto_medio_ref": 0.08998,
+      "neto_medio_m": 0.08998,
+      "neto_total_ref": 4.31916,
+      "neto_total_m": 4.31916,
+      "reversion_natural": 0.41667,
+      "ic_neto_medio": [
+        -0.44686,
+        0.65197
+      ],
+      "ic_mejora_pp": null,
+      "cumple_objetivo": null
+    },
+    {
+      "estrategia": "Final: Random forest",
+      "eventos": 48,
+      "aceptadas": 26,
+      "p_ref": 0.39583,
+      "p_m": 0.34615,
+      "mejora_pp": -4.96795,
+      "neto_medio_ref": 0.08998,
+      "neto_medio_m": -0.254,
+      "neto_total_ref": 4.31916,
+      "neto_total_m": -6.60391,
+      "reversion_natural": 0.41667,
+      "ic_neto_medio": [
+        -0.69212,
+        0.13318
+      ],
+      "ic_mejora_pp": [
+        -19.20646,
+        7.86425
+      ],
+      "cumple_objetivo": false
+    },
+    {
+      "estrategia": "Final: Regresión logística",
+      "eventos": 48,
+      "aceptadas": 12,
+      "p_ref": 0.39583,
+      "p_m": 0.41667,
+      "mejora_pp": 2.08333,
+      "neto_medio_ref": 0.08998,
+      "neto_medio_m": -0.20318,
+      "neto_total_ref": 4.31916,
+      "neto_total_m": -2.43811,
+      "reversion_natural": 0.41667,
+      "ic_neto_medio": [
+        -0.82945,
+        0.4414
+      ],
+      "ic_mejora_pp": [
+        -22.23558,
+        28.33681
+      ],
+      "cumple_objetivo": false
+    }
+  ],
+  "eventos": {
+    "entrenamiento": {
+      "n": 49,
+      "positivos": 30
+    },
+    "prueba": {
+      "n": 48,
+      "positivos": 19,
+      "duracion_media": 16.8125,
+      "bruto_revierten": 1.714,
+      "bruto_no_revierten": -0.72717
+    },
+    "inicial_entrenamiento": {
+      "n": 203,
+      "positivos": 29
+    },
+    "inicial_prueba": {
+      "n": 247,
+      "positivos": 37
+    }
+  },
+  "robustez": [
+    {
+      "estrategia": "Beta móvil (2014-2016)",
+      "eventos": 45,
+      "aceptadas": 30,
+      "p_ref": 0.4,
+      "p_m": 0.43333,
+      "mejora_pp": 3.33333,
+      "neto_medio_ref": -0.12158,
+      "neto_medio_m": -0.12603,
+      "neto_total_ref": -5.47117,
+      "neto_total_m": -3.78092,
+      "reversion_natural": 0.42222,
+      "ic_mejora_pp": [
+        -6.66667,
+        14.07639
+      ],
+      "ic_neto_medio": [
+        -0.79902,
+        0.62131
+      ],
+      "cumple_objetivo": false,
+      "ic_neto_medio_ref": [
+        -0.65431,
+        0.45427
+      ],
+      "pares_distintos": null,
+      "contaminacion": null,
+      "coinciden_con_z": null
+    },
+    {
+      "estrategia": "Sin excluir saltos > 40 %",
+      "eventos": 45,
+      "aceptadas": 27,
+      "p_ref": 0.4,
+      "p_m": 0.37037,
+      "mejora_pp": -2.96296,
+      "neto_medio_ref": 0.04186,
+      "neto_medio_m": -0.31907,
+      "neto_total_ref": 1.88376,
+      "neto_total_m": -8.6148,
+      "reversion_natural": 0.42222,
+      "ic_mejora_pp": [
+        -15.89744,
+        9.62963
+      ],
+      "ic_neto_medio": [
+        -0.84268,
+        0.16763
+      ],
+      "cumple_objetivo": false,
+      "ic_neto_medio_ref": null,
+      "pares_distintos": 1.0,
+      "contaminacion": null,
+      "coinciden_con_z": null
+    },
+    {
+      "estrategia": "Isolation Forest (operar todas)",
+      "eventos": 69,
+      "aceptadas": 69,
+      "p_ref": 0.49275,
+      "p_m": 0.49275,
+      "mejora_pp": 0.0,
+      "neto_medio_ref": 0.0547,
+      "neto_medio_m": 0.0547,
+      "neto_total_ref": 3.77435,
+      "neto_total_m": 3.77435,
+      "reversion_natural": 0.6087,
+      "ic_mejora_pp": null,
+      "ic_neto_medio": [
+        -0.30435,
+        0.42728
+      ],
+      "cumple_objetivo": null,
+      "ic_neto_medio_ref": null,
+      "pares_distintos": null,
+      "contaminacion": 0.04088,
+      "coinciden_con_z": 16.0
+    }
+  ],
+  "costes": [
+    {
+      "coste_pb": 10.0,
+      "estrategia": "Referencia (todas)",
+      "p_ref": 0.41667,
+      "neto_medio": 0.18998,
+      "aceptadas": null,
+      "p_m": null,
+      "mejora_pp": null
+    },
+    {
+      "coste_pb": 10.0,
+      "estrategia": "Random forest",
+      "p_ref": null,
+      "neto_medio": -0.30981,
+      "aceptadas": 25.0,
+      "p_m": 0.4,
+      "mejora_pp": -1.66667
+    },
+    {
+      "coste_pb": 20.0,
+      "estrategia": "Referencia (todas)",
+      "p_ref": 0.39583,
+      "neto_medio": 0.08998,
+      "aceptadas": null,
+      "p_m": null,
+      "mejora_pp": null
+    },
+    {
+      "coste_pb": 20.0,
+      "estrategia": "Random forest",
+      "p_ref": null,
+      "neto_medio": -0.254,
+      "aceptadas": 26.0,
+      "p_m": 0.34615,
+      "mejora_pp": -4.96795
+    },
+    {
+      "coste_pb": 30.0,
+      "estrategia": "Referencia (todas)",
+      "p_ref": 0.39583,
+      "neto_medio": -0.01002,
+      "aceptadas": null,
+      "p_m": null,
+      "mejora_pp": null
+    },
+    {
+      "coste_pb": 30.0,
+      "estrategia": "Random forest",
+      "p_ref": null,
+      "neto_medio": -0.354,
+      "aceptadas": 26.0,
+      "p_m": 0.34615,
+      "mejora_pp": -4.96795
+    }
+  ]
+}
