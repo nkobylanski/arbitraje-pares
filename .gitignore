@@ -1,0 +1,12 @@
+# El CSV de Kaggle no se sube (se descarga, ver README)
+data/*.csv
+__pycache__/
+*.pyc
+.pytest_cache/
+# Auxiliares de LaTeX
+memoria/*.aux
+memoria/*.log
+memoria/*.out
+memoria/*.toc
+memoria/*.bbl
+memoria/*.blg
