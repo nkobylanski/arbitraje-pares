@@ -95,6 +95,7 @@ El objetivo que se considera cumplido es una mejora de precisión de al menos 5 
 
 Todo lo aleatorio usa la semilla 42, así que el resultado es reproducible.
 
-## Aviso
+## Aviso y disclaimer por uso de inteligencia artificial
 
+Se ha utilizado el modelo **Claude-Opus-5.5** como ayuda externa para construir partes del código.
 Es un trabajo académico. No es una recomendación de inversión.
